@@ -1,0 +1,80 @@
+name: Ppomppu MVNO Crawler
+
+on:
+  schedule:
+    # 매일 6시간마다 실행 (KST 06:00, 12:00, 18:00, 24:00)
+    - cron: '0 21 * * *'  # UTC 21:00 = KST 06:00
+    - cron: '0 3 * * *'   # UTC 03:00 = KST 12:00
+    - cron: '0 9 * * *'   # UTC 09:00 = KST 18:00
+    - cron: '0 15 * * *'  # UTC 15:00 = KST 24:00
+    # 매일 오전 9시 - 어제 하루 정리
+    - cron: '0 0 * * *'   # UTC 00:00 = KST 09:00
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '실행 모드 (manual/hourly_06/hourly_12/hourly_18/hourly_24/yesterday/past3days)'
+        required: false
+        default: 'manual'
+
+permissions:
+  contents: write
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v3
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    
+    - name: Install dependencies
+      run: |
+        pip install requests beautifulsoup4 pytz pandas openpyxl lxml
+    
+    - name: Determine execution mode
+      id: mode
+      run: |
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          echo "mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
+        else
+          # cron job - 시간대별로 모드 결정
+          hour=$(date -u +%H)
+          if [ "$hour" = "21" ]; then
+            echo "mode=hourly_06" >> $GITHUB_OUTPUT
+          elif [ "$hour" = "03" ]; then
+            echo "mode=hourly_12" >> $GITHUB_OUTPUT
+          elif [ "$hour" = "09" ]; then
+            echo "mode=hourly_18" >> $GITHUB_OUTPUT
+          elif [ "$hour" = "15" ]; then
+            echo "mode=hourly_24" >> $GITHUB_OUTPUT
+          elif [ "$hour" = "00" ]; then
+            echo "mode=yesterday" >> $GITHUB_OUTPUT
+          else
+            echo "mode=past3days" >> $GITHUB_OUTPUT
+          fi
+        fi
+    
+    - name: Run Ppomppu Crawler
+      env:
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID_PPOMPPU: ${{ secrets.TELEGRAM_CHAT_ID_PPOMPPU }}
+      run: |
+        python ppomppu_crawler.py ${{ steps.mode.outputs.mode }}
+    
+    - name: Commit and Push
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        git add market_data/ppomppu/ analysis_reports/ppomppu/ || true
+        
+        if git diff --staged --quiet; then
+          echo "No changes to commit"
+        else
+          git commit -m "📱 뽐뿌 알뜰폰 데이터 수집 - ${{ steps.mode.outputs.mode }} [$(date +'%Y-%m-%d %H:%M KST')]"
+          git push
+        fi
